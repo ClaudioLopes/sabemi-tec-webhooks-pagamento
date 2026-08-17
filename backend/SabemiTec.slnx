@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="SabemiTec.Api.Tests/SabemiTec.Api.Tests.csproj" />
+  <Project Path="SabemiTec.Api/SabemiTec.Api.csproj" />
+</Solution>
