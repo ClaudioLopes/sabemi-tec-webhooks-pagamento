@@ -7,6 +7,44 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
+    {
+        Title = "Sabemi TEC — Webhooks de Pagamento",
+        Version = "v1",
+        Description = "Recebe notificações de pagamento de um banco parceiro, garante idempotência e expõe o status para o painel administrativo. " +
+                      "Endpoints sob /webhooks exigem o header X-Api-Key."
+    });
+
+    options.AddSecurityDefinition("ApiKey", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+    {
+        Name = "X-Api-Key",
+        Type = Microsoft.OpenApi.Models.SecuritySchemeType.ApiKey,
+        In = Microsoft.OpenApi.Models.ParameterLocation.Header,
+        Description = "Chave exigida pelos endpoints /webhooks/*. Configurada em Security:ApiKey."
+    });
+
+    options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
+    {
+        {
+            new Microsoft.OpenApi.Models.OpenApiSecurityScheme
+            {
+                Reference = new Microsoft.OpenApi.Models.OpenApiReference { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "ApiKey" }
+            },
+            Array.Empty<string>()
+        }
+    });
+
+    var xmlFile = $"{System.Reflection.Assembly.GetExecutingAssembly().GetName().Name}.xml";
+    var xmlPath = Path.Combine(AppContext.BaseDirectory, xmlFile);
+    if (File.Exists(xmlPath))
+    {
+        options.IncludeXmlComments(xmlPath);
+    }
+});
+
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
@@ -30,14 +68,34 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// Cria o schema automaticamente se ele ainda não existir. Suficiente para o escopo
-// desta avaliação; num projeto real isso seria substituído por EF Core Migrations
-// (dotnet ef migrations add InicialCreate / dotnet ef database update), que também
-// já está pronto para uso aqui — basta trocar EnsureCreated() por Migrate().
+// Swagger fica disponível sempre (não só em Development) para facilitar a avaliação
+// deste projeto de teste técnico. Numa API real exposta publicamente, isso ficaria
+// restrito a app.Environment.IsDevelopment().
+app.UseSwagger();
+app.UseSwaggerUI(options =>
+{
+    options.SwaggerEndpoint("/swagger/v1/swagger.json", "Sabemi TEC API v1");
+    options.RoutePrefix = "swagger";
+});
+
+// Aplica as EF Core Migrations pendentes automaticamente no startup (cria o banco na
+// primeira execução e atualiza o schema nas seguintes). Ver pasta Migrations/.
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.EnsureCreated();
+
+    if (db.Database.IsSqlServer())
+    {
+        db.Database.Migrate();
+    }
+    else
+    {
+        // Os testes de integração (SabemiTec.Api.Tests) substituem o provider por
+        // SQLite in-memory para não depender de um SQL Server/Docker disponível.
+        // As migrations foram geradas visando o SQL Server, então aqui usamos
+        // EnsureCreated a partir do model em vez de reaplicá-las noutro provider.
+        db.Database.EnsureCreated();
+    }
 }
 
 app.UseCors("Frontend");
@@ -48,3 +106,6 @@ app.UseMiddleware<ApiKeyMiddleware>();
 app.MapControllers();
 
 app.Run();
+
+/// <summary>Torna a classe Program acessível ao WebApplicationFactory usado em SabemiTec.Api.Tests.</summary>
+public partial class Program { }

@@ -30,8 +30,16 @@ public class AppDbContext : DbContext
 
             entity.Property(e => e.Valor).HasColumnType("decimal(18,2)");
             entity.Property(e => e.StatusBanco).HasMaxLength(50);
-            entity.Property(e => e.PayloadJson).HasColumnType("nvarchar(max)");
             entity.Property(e => e.MensagemErro).HasMaxLength(500);
+
+            // "nvarchar(max)" é um tipo de coluna específico do SQL Server; noutros
+            // providers relacionais (ex.: SQLite nos testes de integração) o tipo
+            // default para string já é ilimitado, então aplicamos a anotação só
+            // quando o provider ativo é de fato o SQL Server.
+            if (Database.IsSqlServer())
+            {
+                entity.Property(e => e.PayloadJson).HasColumnType("nvarchar(max)");
+            }
 
             entity.Property(e => e.StatusProcessamento)
                   .HasConversion<string>()
