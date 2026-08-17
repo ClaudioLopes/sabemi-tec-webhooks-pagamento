@@ -1,0 +1,19 @@
+# Backend (.NET)
+backend/**/bin/
+backend/**/obj/
+backend/**/*.user
+
+# Frontend (Node/Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+
+# Segredos locais (use .env.example como referência)
+.env
+
+# IDE / OS
+.vs/
+.vscode/
+*.suo
+.DS_Store
+Thumbs.db
