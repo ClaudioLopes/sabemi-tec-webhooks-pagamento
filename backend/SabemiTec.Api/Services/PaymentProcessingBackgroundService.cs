@@ -8,26 +8,25 @@ namespace SabemiTec.Api.Services;
 /// Worker em background que consome a fila de eventos recebidos e executa a regra de
 /// negócio "pesada" (aqui simulada com um delay de 2s), sem bloquear a resposta HTTP
 /// do endpoint de webhook. Ao final, atualiza o log do evento e, se válido, a foto de
-/// status do contrato.
+/// status do contrato. A validação em si fica em <see cref="IRegraNegocioPagamentoValidator"/>,
+/// injetada por interface — este serviço só orquestra fila, delay e persistência.
 /// </summary>
 public class PaymentProcessingBackgroundService : BackgroundService
 {
-    private static readonly string[] StatusBancoReconhecidos =
-    {
-        "PAGO", "CONFIRMADO", "LIQUIDADO", "FALHOU", "CANCELADO", "PENDENTE"
-    };
-
     private readonly PaymentProcessingQueue _queue;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IRegraNegocioPagamentoValidator _validador;
     private readonly ILogger<PaymentProcessingBackgroundService> _logger;
 
     public PaymentProcessingBackgroundService(
         PaymentProcessingQueue queue,
         IServiceScopeFactory scopeFactory,
+        IRegraNegocioPagamentoValidator validador,
         ILogger<PaymentProcessingBackgroundService> logger)
     {
         _queue = queue;
         _scopeFactory = scopeFactory;
+        _validador = validador;
         _logger = logger;
     }
 
@@ -87,9 +86,9 @@ public class PaymentProcessingBackgroundService : BackgroundService
         // cálculo atuarial, chamada a outro sistema interno, etc.)
         await Task.Delay(TimeSpan.FromSeconds(2), ct);
 
-        var (valido, mensagemErro) = ValidarRegraDeNegocio(evento);
+        var resultado = _validador.Validar(evento);
 
-        if (valido)
+        if (resultado.Valido)
         {
             evento.StatusProcessamento = StatusProcessamento.Sucesso;
             evento.MensagemErro = null;
@@ -110,41 +109,11 @@ public class PaymentProcessingBackgroundService : BackgroundService
         else
         {
             evento.StatusProcessamento = StatusProcessamento.Erro;
-            evento.MensagemErro = mensagemErro;
-            _logger.LogWarning("Evento {IdTransacao} falhou na validação: {Motivo}", evento.IdTransacao, mensagemErro);
+            evento.MensagemErro = resultado.Mensagem;
+            _logger.LogWarning("Evento {IdTransacao} falhou na validação: {Motivo}", evento.IdTransacao, resultado.Mensagem);
         }
 
         evento.ProcessadoEm = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-    }
-
-    /// <summary>
-    /// Regras de validação de negócio aplicadas de forma assíncrona (depois do 202
-    /// já ter sido respondido ao banco). Falhas aqui são o que aparece como "Erro"
-    /// no dashboard, com destaque visual.
-    /// </summary>
-    private static (bool valido, string? mensagem) ValidarRegraDeNegocio(RawEventLog evento)
-    {
-        if (evento.Valor <= 0)
-        {
-            return (false, "Valor do pagamento deve ser maior que zero.");
-        }
-
-        if (string.IsNullOrWhiteSpace(evento.IdContrato))
-        {
-            return (false, "id_contrato não informado.");
-        }
-
-        if (evento.DataPagamento > DateTime.UtcNow.AddDays(1))
-        {
-            return (false, "data_pagamento não pode estar no futuro.");
-        }
-
-        if (!StatusBancoReconhecidos.Contains(evento.StatusBanco?.ToUpperInvariant()))
-        {
-            return (false, $"Status '{evento.StatusBanco}' não é reconhecido pelo sistema.");
-        }
-
-        return (true, null);
     }
 }

@@ -53,6 +53,11 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddSingleton<PaymentProcessingQueue>();
 builder.Services.AddHostedService<PaymentProcessingBackgroundService>();
 
+// Camada de aplicação: controller e background service dependem só das interfaces
+// (DIP), não das implementações concretas.
+builder.Services.AddScoped<IWebhookPagamentoService, WebhookPagamentoService>();
+builder.Services.AddSingleton<IRegraNegocioPagamentoValidator, RegraNegocioPagamentoValidator>();
+
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
     ?? new[] { "http://localhost:5173" };
 
