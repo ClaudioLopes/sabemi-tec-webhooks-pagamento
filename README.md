@@ -7,7 +7,11 @@ acompanhar o status dos eventos.
 - **Backend**: .NET 8 Web API + EF Core (Migrations) + SQL Server + Swagger/OpenAPI
 - **Frontend**: React 19 (Vite)
 - **Banco**: SQL Server (via Docker)
-- **Testes**: xUnit + `WebApplicationFactory` (9 testes de integração, SQLite in-memory)
+- **Arquitetura**: camadas explícitas (Controller → Service → Data) com inversão de
+  dependência — ver [Arquitetura e decisões](#arquitetura-e-decisões)
+- **Testes**: 27 no total — 18 unitários (regra de negócio isolada) + 9 de
+  integração (`WebApplicationFactory`, SQLite in-memory)
+- **CI**: GitHub Actions builda e roda todos os testes a cada push/PR
 - **Infra**: Docker Compose sobe banco + backend + frontend com um único comando
 
 ## Arquitetura
@@ -107,13 +111,18 @@ autenticadas direto pela UI (botão "Authorize", cole a ApiKey).
 ## Testes automatizados
 
 ```bash
-cd backend/SabemiTec.Api.Tests
-dotnet test
+cd backend
+dotnet test          # roda os dois projetos (unitários + integração), 27 testes
 ```
 
-9 testes de integração, sobe a API inteira em memória (`WebApplicationFactory`)
-trocando o EF Core para SQLite in-memory (para não depender de Docker/SQL Server
-disponível). Cobrem:
+**Unitários** (`SabemiTec.Api.UnitTests`, 18 testes) — sem HTTP, sem banco, sem DI:
+testam `RegraNegocioPagamentoValidator` isolada (limites de valor, `id_contrato`
+vazio, data no futuro e sua tolerância de 1 dia, os 6 status reconhecidos
+case-insensitive, status desconhecido). Rodam em ~200ms.
+
+**Integração** (`SabemiTec.Api.Tests`, 9 testes) — sobe a API inteira em memória
+(`WebApplicationFactory`) trocando o EF Core para SQLite in-memory (para não
+depender de Docker/SQL Server disponível). Cobrem:
 
 - **Idempotência**: reenvio do mesmo `id_transacao` não gera novo registro; 10
   requisições concorrentes com o mesmo `id_transacao` também resultam em exatamente
@@ -124,6 +133,9 @@ disponível). Cobrem:
   atualiza `StatusContrato`; valor inválido e status de banco desconhecido são
   marcados como `Erro` com a mensagem certa — usando polling (não `Task.Delay`
   fixo) para aguardar o processamento assíncrono de forma não frágil.
+
+Os dois projetos rodam a cada push/PR via GitHub Actions (`.github/workflows/ci.yml`),
+junto com build + lint do frontend.
 
 ## Testando o webhook manualmente
 
@@ -190,6 +202,13 @@ pagamento deve ser maior que zero." — com destaque visual em vermelho na tabel
 
 ## Arquitetura e decisões
 
+- **Camadas e inversão de dependência**: `WebhooksController` e
+  `PaymentProcessingBackgroundService` não falam mais direto com `AppDbContext` —
+  dependem de `IWebhookPagamentoService` e `IRegraNegocioPagamentoValidator`,
+  injetadas por interface. O controller vira só validação de entrada + mapeamento
+  de status HTTP; a regra de negócio (`RegraNegocioPagamentoValidator`) é uma
+  classe pura, sem I/O, isolada especificamente para ser testável sem subir
+  nenhuma infraestrutura (são os 18 testes unitários).
 - **Idempotência**: `id_transacao` tem índice único na tabela `LogEventosBrutos`.
   O controller primeiro checa se o evento já existe (resposta rápida no caminho
   feliz) e, além disso, captura `DbUpdateException` de violação da constraint única
@@ -235,7 +254,9 @@ pagamento deve ser maior que zero." — com destaque visual em vermelho na tabel
 ## Estrutura de pastas
 
 ```
+.github/workflows/ci.yml   build + testes (backend e frontend) a cada push/PR
 backend/
+  SabemiTec.slnx   solução unindo os 3 projetos abaixo
   SabemiTec.Api/
     Controllers/     WebhooksController, PagamentosController, ContratosController
     Data/            AppDbContext
@@ -243,13 +264,16 @@ backend/
     Middleware/      ApiKeyMiddleware
     Migrations/      EF Core Migrations (InitialCreate)
     Models/          RawEventLog, ContratoStatus
-    Services/        PaymentProcessingQueue, PaymentProcessingBackgroundService
+    Services/        IWebhookPagamentoService, IRegraNegocioPagamentoValidator,
+                      PaymentProcessingQueue, PaymentProcessingBackgroundService
     Dockerfile
-  SabemiTec.Api.Tests/
-    CustomWebApplicationFactory.cs   troca o provider para SQLite in-memory
+  SabemiTec.Api.Tests/          testes de integração (WebApplicationFactory + SQLite)
+    CustomWebApplicationFactory.cs
     WebhookSegurancaTests.cs
     WebhookIdempotenciaTests.cs
     ProcessamentoBackgroundTests.cs
+  SabemiTec.Api.UnitTests/      testes unitários puros
+    RegraNegocioPagamentoValidatorTests.cs
 frontend/
   src/api/         cliente HTTP para a API
   src/components/  FiltrosBar, PagamentosTable, StatusBadge
@@ -269,11 +293,31 @@ docker-compose.yml  sqlserver + backend + frontend
 - O dashboard usa polling (5s) em vez de SignalR/WebSockets para "tempo real" — está
   dentro do que o enunciado permite ("tempo real ou via refresh"), mas é uma
   simplificação deliberada, não uma limitação técnica.
-- Não consegui, neste ambiente, subir o Docker Desktop para validar visualmente o
-  `docker compose up` fim a fim (o daemon não inicializa sem uma primeira
-  configuração manual pela interface gráfica). O `docker-compose.yml` foi validado
-  com `docker compose config` (interpolação de variáveis, dependências entre
-  serviços) e os Dockerfiles seguem padrões multi-stage bem estabelecidos, mas o
-  build das imagens em si não foi executado aqui — vale rodar `docker compose up
-  --build` numa máquina com Docker disponível antes de considerar isso 100%
+- Não consegui, neste ambiente, terminar de validar visualmente o `docker compose
+  up --build` fim a fim (o disco da máquina onde isso foi desenvolvido ficou sem
+  espaço livre durante o pull da imagem do SQL Server — problema do ambiente, não
+  do compose). O `docker-compose.yml` foi validado com `docker compose config`
+  (interpolação de variáveis, dependências entre serviços) e os Dockerfiles seguem
+  padrões multi-stage bem estabelecidos, mas vale rodar `docker compose up --build`
+  numa máquina com espaço em disco disponível antes de considerar isso 100%
   validado visualmente.
+
+## Roadmap / próximos passos
+
+Coisas que eu não implementei porque fugiriam do escopo de um teste técnico, mas
+que seriam o caminho natural de evolução:
+
+- **Cache com Redis** para `GET /api/pagamentos` — hoje cada refresh do dashboard
+  bate direto no banco; para um volume maior de eventos, um cache curto (5–10s,
+  do tamanho do intervalo de polling) tiraria carga do SQL Server sem impactar a
+  atualidade dos dados.
+- **Fila durável** (RabbitMQ ou Azure Service Bus) no lugar do `Channel` in-memory
+  — já discutido acima, é a mudança mais importante para produção de verdade.
+- **Deploy em nuvem** (Azure Container Apps + Azure SQL, ou ECS/RDS na AWS),
+  usando as mesmas imagens Docker já prontas aqui.
+- **Observabilidade**: logging estruturado (Serilog) e tracing (OpenTelemetry/
+  Application Insights) — hoje só tem `ILogger` básico, suficiente para o escopo
+  mas não para operar isso em produção com confiança.
+- **Autenticação real no dashboard** (JWT/cookie de usuário) — os endpoints
+  `/api/*` hoje são públicos de propósito (ver seção de segurança acima), mas isso
+  precisaria de login antes de ir para produção.
