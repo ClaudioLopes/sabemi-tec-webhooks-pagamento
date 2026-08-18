@@ -293,14 +293,11 @@ docker-compose.yml  sqlserver + backend + frontend
 - O dashboard usa polling (5s) em vez de SignalR/WebSockets para "tempo real" — está
   dentro do que o enunciado permite ("tempo real ou via refresh"), mas é uma
   simplificação deliberada, não uma limitação técnica.
-- Não consegui, neste ambiente, terminar de validar visualmente o `docker compose
-  up --build` fim a fim (o disco da máquina onde isso foi desenvolvido ficou sem
-  espaço livre durante o pull da imagem do SQL Server — problema do ambiente, não
-  do compose). O `docker-compose.yml` foi validado com `docker compose config`
-  (interpolação de variáveis, dependências entre serviços) e os Dockerfiles seguem
-  padrões multi-stage bem estabelecidos, mas vale rodar `docker compose up --build`
-  numa máquina com espaço em disco disponível antes de considerar isso 100%
-  validado visualmente.
+- `docker compose up -d --build` foi validado fim a fim de verdade (não só
+  `docker compose config`): os três containers sobem, o backend aplica as
+  migrations no SQL Server real, o webhook processa em background e o dashboard
+  React mostra o resultado — sucesso, erro com mensagem, filtro por status — tudo
+  batendo com o esperado.
 
 ## Roadmap / próximos passos
 
