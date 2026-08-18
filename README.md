@@ -1,5 +1,7 @@
 # Sabemi TEC — Webhooks de Pagamento
 
+[![CI](https://github.com/ClaudioLopes/sabemi-tec-webhooks-pagamento/actions/workflows/ci.yml/badge.svg)](https://github.com/ClaudioLopes/sabemi-tec-webhooks-pagamento/actions/workflows/ci.yml)
+
 Serviço que recebe webhooks de pagamento de um banco parceiro, garante idempotência,
 processa a regra de negócio em background e expõe um painel administrativo para
 acompanhar o status dos eventos.
